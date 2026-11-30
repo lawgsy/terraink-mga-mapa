@@ -365,9 +365,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         .poster-frame [class*="latlon"],
         .poster-frame .poster-coords {
           display: block !important;
-          font-size: 13px !important;
-          line-height: 1.25 !important;
-          font-weight: 500 !important;
         }
       `
       : `
@@ -378,13 +375,13 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         }
       `;
 
-    // Top 1/4th (25% height) white band behind the poster while leaving .poster-text-overlay in place
-    const topBandCss = titleBg
+    // Bottom 1/4th (25% height) white band while leaving text layout untouched
+    const bottomBandCss = titleBg
       ? `
         .poster-frame::before {
           content: "";
           position: absolute;
-          top: 0;
+          bottom: 0;
           left: 0;
           right: 0;
           height: 25%;
@@ -394,42 +391,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         }
       `
       : "";
-
-    const textHierarchyCss = `
-      .poster-frame .poster-text-overlay {
-        position: relative;
-        z-index: 5;
-        background: transparent !important;
-        border: none !important;
-        box-shadow: none !important;
-      }
-      .poster-frame .poster-text-overlay h1,
-      .poster-frame .poster-text-overlay [class*="title"]:not([class*="subtitle"]) {
-        font-size: clamp(24px, 3.2vw, 36px) !important;
-        line-height: 1.12 !important;
-        font-weight: 700 !important;
-      }
-      .poster-frame .poster-text-overlay h2,
-      .poster-frame .poster-text-overlay h3,
-      .poster-frame .poster-text-overlay p,
-      .poster-frame .poster-text-overlay [class*="subtitle"] {
-        font-size: clamp(15px, 1.9vw, 21px) !important;
-        line-height: 1.25 !important;
-        font-weight: 500 !important;
-      }
-      .poster-frame .poster-text-overlay small,
-      .poster-frame .poster-text-overlay [class*="coord"],
-      .poster-frame .poster-text-overlay [class*="latlon"] {
-        font-size: clamp(11px, 1.3vw, 14px) !important;
-        line-height: 1.2 !important;
-      }
-      ${!showCoords ? `
-      .poster-frame .poster-text-overlay small,
-      .poster-frame .poster-text-overlay [class*="coord"],
-      .poster-frame .poster-text-overlay [class*="latlon"] {
-        display: none !important;
-      }` : ""}
-    `;
 
     await page.addStyleTag({
       content: `
@@ -457,11 +418,15 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           box-shadow: none !important;
         }
 
-        ${topBandCss}
+        .poster-frame .poster-text-overlay {
+          border: none !important;
+          box-shadow: none !important;
+        }
+
+        ${bottomBandCss}
         ${fadeCss}
         ${roadGlowCss}
         ${coordsCss}
-        ${textHierarchyCss}
       `,
     });
 
