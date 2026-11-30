@@ -295,37 +295,46 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
 
       const controls = Array.from(
         document.querySelectorAll<HTMLElement>("input, select, textarea, button"),
-      ).map((el) => {
-        const inp = el as HTMLInputElement;
-        const label =
-          el.closest("label")?.textContent?.trim() ||
-          (el.id
-            ? document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim()
-            : "") ||
-          "";
-        return {
-          tag: el.tagName.toLowerCase(),
-          type: inp.type || "",
-          name: inp.name || "",
-          id: el.id || "",
-          value: inp.value ?? "",
-          min: inp.min || "",
-          max: inp.max || "",
-          step: inp.step || "",
-          label: label.slice(0, 80),
-        };
-      });
+      )
+        .map((el) => {
+          const inp = el as HTMLInputElement;
+          const label =
+            el.closest("label")?.textContent?.trim() ||
+            (el.id
+              ? document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim()
+              : "") ||
+            el.getAttribute("title") ||
+            "";
+          return {
+            tag: el.tagName.toLowerCase(),
+            type: inp.type || "",
+            name: inp.name || "",
+            id: el.id || "",
+            value: inp.value ?? "",
+            min: inp.min || "",
+            max: inp.max || "",
+            step: inp.step || "",
+            text: (el.textContent || "").trim().slice(0, 40),
+            label: label.replace(/\s+/g, " ").trim().slice(0, 80),
+          };
+        })
+        // Drop completely blank buttons that add noise
+        .filter(
+          (c) =>
+            !(
+              c.tag === "button" &&
+              !c.name &&
+              !c.id &&
+              !c.label &&
+              !c.text
+            ),
+        );
 
-      const frame = document.querySelector(".poster-frame");
-      const frameChildren = frame
-        ? Array.from(frame.querySelectorAll("*")).map((node) => ({
-            tag: node.tagName.toLowerCase(),
-            className: (node as HTMLElement).className || "",
-            id: (node as HTMLElement).id || "",
-          }))
-        : [];
-
-      return { storageDump, controls, frameChildren: frameChildren.slice(0, 60) };
+      return {
+        userDefaults: storageDump["terraink:user-defaults"],
+        savedThemes: storageDump["terraink:saved-themes"],
+        controls,
+      };
     });
 
     console.log("[Terraink Debug]", JSON.stringify(terrainkDebug, null, 2));
