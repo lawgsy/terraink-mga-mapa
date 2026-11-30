@@ -30,7 +30,14 @@ interface RenderRequest {
   titleBg?: boolean;
   showCoords?: boolean;
   inverse?: boolean;
+  titleSize?: number;
+  subtitleSize?: number;
+  coordsSize?: number;
 }
+
+const DEFAULT_TITLE_SIZE = 42;
+const DEFAULT_SUBTITLE_SIZE = 26;
+const DEFAULT_COORDS_SIZE = 20;
 
 function parseBoolParam(val: unknown, defaultValue: boolean): boolean {
   if (typeof val === "boolean") return val;
@@ -44,6 +51,18 @@ function parseBoolParam(val: unknown, defaultValue: boolean): boolean {
     }
   }
   return defaultValue;
+}
+
+function parseFontSize(
+  val: unknown,
+  fallback: number,
+  min = 8,
+  max = 120,
+): number {
+  if (val === undefined || val === null || val === "") return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
 }
 
 function parseDither(val: unknown): DitherMode {
@@ -206,6 +225,9 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
   const titleBg = req.titleBg !== undefined ? Boolean(req.titleBg) : true;
   const showCoords = Boolean(req.showCoords);
   const inverse = Boolean(req.inverse);
+  const titleSize = parseFontSize(req.titleSize, DEFAULT_TITLE_SIZE);
+  const subtitleSize = parseFontSize(req.subtitleSize, DEFAULT_SUBTITLE_SIZE);
+  const coordsSize = parseFontSize(req.coordsSize, DEFAULT_COORDS_SIZE);
 
   const recentPayload = {
     v: 1,
@@ -293,7 +315,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           setInputValue('input[name="distance"]', String(meters));
         }
 
-        // Uncheck Landcover, Parks, Overlay markers, and Water layers if present
         const inputs = Array.from(
           document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
         );
@@ -359,28 +380,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       `
       : "";
 
-    const coordsCss = showCoords
-      ? `
-        .poster-frame .poster-text-overlay small,
-        .poster-frame .poster-text-overlay [class*="coord"],
-        .poster-frame .poster-text-overlay [class*="latlon"],
-        .poster-frame .poster-coords {
-          display: block !important;
-          font-size: clamp(14px, 1.7vw, 18px) !important;
-          line-height: 1.25 !important;
-          font-weight: 500 !important;
-        }
-      `
-      : `
-        .poster-frame .poster-text-overlay small,
-        .poster-frame .poster-text-overlay [class*="coord"],
-        .poster-frame .poster-text-overlay [class*="latlon"],
-        .poster-frame .poster-coords {
-          display: none !important;
-        }
-      `;
-
-    // Bottom 1/4th (25% height) white band while keeping text in its natural position
     const bottomBandCss = titleBg
       ? `
         .poster-frame::before {
@@ -397,24 +396,56 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       `
       : "";
 
-    const textSizesCss = `
+    const coordsVisibilityCss = showCoords
+      ? `
+        .poster-frame [class*="coord"],
+        .poster-frame [class*="latlon"],
+        .poster-frame .poster-coords {
+          display: block !important;
+          font-size: var(--mm-coords-size) !important;
+          line-height: 1.25 !important;
+        }
+      `
+      : `
+        .poster-frame [class*="coord"],
+        .poster-frame [class*="latlon"],
+        .poster-frame .poster-coords {
+          display: none !important;
+        }
+      `;
+
+    const typographyCss = `
+      .poster-frame {
+        --mm-title-size: ${titleSize}px;
+        --mm-subtitle-size: ${subtitleSize}px;
+        --mm-coords-size: ${coordsSize}px;
+      }
       .poster-frame .poster-text-overlay {
         border: none !important;
         box-shadow: none !important;
       }
       .poster-frame .poster-text-overlay h1,
+      .poster-frame .poster-text-overlay .poster-title,
       .poster-frame .poster-text-overlay [class*="title"]:not([class*="subtitle"]) {
-        font-size: clamp(26px, 3.4vw, 38px) !important;
+        font-size: var(--mm-title-size) !important;
         line-height: 1.12 !important;
         font-weight: 700 !important;
       }
       .poster-frame .poster-text-overlay h2,
       .poster-frame .poster-text-overlay h3,
       .poster-frame .poster-text-overlay p,
+      .poster-frame .poster-text-overlay .poster-subtitle,
       .poster-frame .poster-text-overlay [class*="subtitle"] {
-        font-size: clamp(18px, 2.3vw, 25px) !important;
+        font-size: var(--mm-subtitle-size) !important;
         line-height: 1.22 !important;
         font-weight: 500 !important;
+      }
+      .poster-frame .poster-text-overlay small,
+      .poster-frame .poster-text-overlay [class*="coord"],
+      .poster-frame .poster-text-overlay [class*="latlon"],
+      .poster-frame .poster-coords {
+        font-size: var(--mm-coords-size) !important;
+        line-height: 1.25 !important;
       }
     `;
 
@@ -447,8 +478,8 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         ${bottomBandCss}
         ${fadeCss}
         ${roadGlowCss}
-        ${textSizesCss}
-        ${coordsCss}
+        ${typographyCss}
+        ${coordsVisibilityCss}
       `,
     });
 
@@ -604,6 +635,9 @@ function buildRenderPayload(
     titleBg: parseBoolParam(source.titleBg, true),
     showCoords: parseBoolParam(source.showCoords, false),
     inverse: parseBoolParam(source.inverse, false),
+    titleSize: parseFontSize(source.titleSize, DEFAULT_TITLE_SIZE),
+    subtitleSize: parseFontSize(source.subtitleSize, DEFAULT_SUBTITLE_SIZE),
+    coordsSize: parseFontSize(source.coordsSize, DEFAULT_COORDS_SIZE),
   };
 }
 
