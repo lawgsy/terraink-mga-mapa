@@ -517,14 +517,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         `
         : "";
 
-    const borderCss = showBorder
-      ? ""
-      : `
-        .poster-frame .poster-border-band {
-          display: none !important;
-        }
-      `;
-
     const fadeCss = fadeEdges
       ? `
         .poster-frame .poster-fade {
@@ -617,7 +609,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         }
 
         ${roadGlowCss}
-        ${borderCss}
         ${bottomBandCss}
         ${fadeCss}
         ${coordsCss}
