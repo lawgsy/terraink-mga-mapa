@@ -35,9 +35,9 @@ interface RenderRequest {
   coordsSize?: number;
 }
 
-const DEFAULT_TITLE_SIZE = 42;
-const DEFAULT_SUBTITLE_SIZE = 26;
-const DEFAULT_COORDS_SIZE = 20;
+const DEFAULT_TITLE_SIZE = 120;
+const DEFAULT_SUBTITLE_SIZE = 115;
+const DEFAULT_COORDS_SIZE = 14;
 
 function parseBoolParam(val: unknown, defaultValue: boolean): boolean {
   if (typeof val === "boolean") return val;
@@ -57,7 +57,7 @@ function parseFontSize(
   val: unknown,
   fallback: number,
   min = 8,
-  max = 160,
+  max = 200,
 ): number | undefined {
   if (val === undefined || val === null || val === "") return undefined;
   const n = Number(val);
@@ -286,7 +286,8 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       timeout: 30000,
     });
 
-    const textControls = await page.evaluate(() => {
+    // Open the Text panel so range sliders and toggles exist in the DOM
+    await page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
       const textBtn = buttons.find(
         (b) => (b.textContent || "").trim().toLowerCase() === "text",
@@ -294,34 +295,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       if (textBtn) {
         textBtn.click();
       }
-
-      return Array.from(
-        document.querySelectorAll<HTMLElement>("input, select, textarea"),
-      ).map((el) => {
-        const inp = el as HTMLInputElement;
-        const label =
-          el.closest("label")?.textContent?.trim() ||
-          (el.id
-            ? document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim()
-            : "") ||
-          el.getAttribute("aria-label") ||
-          inp.placeholder ||
-          "";
-        return {
-          tag: el.tagName.toLowerCase(),
-          type: inp.type || "",
-          name: inp.name || "",
-          id: el.id || "",
-          value: inp.value ?? "",
-          min: inp.min || "",
-          max: inp.max || "",
-          step: inp.step || "",
-          label: label.replace(/\s+/g, " ").trim().slice(0, 80),
-        };
-      });
     });
-
-    console.log("[Terraink Text Controls]", JSON.stringify(textControls, null, 2));
 
     await page.evaluate(
       ({
@@ -329,10 +303,12 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         customSubtitle,
         distance,
         zoom,
-        titleSizePx,
-        subtitleSizePx,
+        titleSizePct,
+        subtitleSizePct,
+        wantRoadGlow,
+        wantCoords,
       }) => {
-        const setNativeControlValue = (
+        const setInputValue = (
           el: HTMLInputElement | HTMLSelectElement,
           val: string,
         ) => {
@@ -347,130 +323,81 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           el.dispatchEvent(new Event("change", { bubbles: true }));
         };
 
-        const setInputBySelector = (selector: string, val: string) => {
+        const setBySelector = (selector: string, val: string) => {
           const el = document.querySelector<HTMLInputElement>(selector);
           if (!el) return false;
-          setNativeControlValue(el, val);
+          setInputValue(el, val);
           return true;
         };
 
-        const findTerrainkSizeControl = (
-          kind: "title" | "subtitle",
-        ): HTMLInputElement | HTMLSelectElement | null => {
-          const controls = Array.from(
-            document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
-              'input[type="number"], input[type="range"], input:not([type]), select',
-            ),
+        const setRangeByLabelPrefix = (
+          prefix: "title size" | "subtitle size",
+          pct: number | undefined,
+        ) => {
+          if (pct === undefined) return;
+          const ranges = Array.from(
+            document.querySelectorAll<HTMLInputElement>('input[type="range"]'),
           );
-
-          for (const el of controls) {
-            if (el instanceof HTMLInputElement && el.type === "checkbox") {
-              continue;
-            }
-            const labelText =
-              el.closest("label")?.textContent ||
-              (el.id
-                ? document.querySelector(`label[for="${el.id}"]`)?.textContent
+          for (const r of ranges) {
+            const labelText = (
+              r.closest("label")?.textContent ||
+              (r.id
+                ? document.querySelector(`label[for="${r.id}"]`)?.textContent
                 : "") ||
-              "";
-            const meta = [
-              el.name || "",
-              el.id || "",
-              el.getAttribute("aria-label") || "",
-              el instanceof HTMLInputElement ? el.placeholder || "" : "",
-              labelText,
-            ]
-              .join(" ")
+              ""
+            )
+              .replace(/\s+/g, " ")
+              .trim()
               .toLowerCase();
 
-            const hasKind =
-              kind === "title"
-                ? /\btitle\b/.test(meta) && !/subtitle/.test(meta)
-                : /subtitle/.test(meta);
-            const hasSize = /size|font/.test(meta);
-
-            if (hasKind && hasSize) {
-              return el;
-            }
-          }
-          return null;
-        };
-
-        const applyTerrainkFontSize = (
-          kind: "title" | "subtitle",
-          px: number | undefined,
-        ) => {
-          if (px === undefined) return;
-          const directSelectors =
-            kind === "title"
-              ? [
-                  'input[name="titleSize"]',
-                  'input[name="posterTitleSize"]',
-                  'input[name="titleFontSize"]',
-                  'select[name="titleSize"]',
-                ]
-              : [
-                  'input[name="subtitleSize"]',
-                  'input[name="posterSubtitleSize"]',
-                  'input[name="subtitleFontSize"]',
-                  'select[name="subtitleSize"]',
-                ];
-
-          for (const sel of directSelectors) {
-            if (setInputBySelector(sel, String(px))) return;
-          }
-
-          const control = findTerrainkSizeControl(kind);
-          if (!control) return;
-
-          if (control instanceof HTMLSelectElement) {
-            const options = Array.from(control.options);
-            const exact = options.find((o) => Number(o.value) === px);
-            if (exact) {
-              setNativeControlValue(control, exact.value);
+            if (labelText.startsWith(prefix)) {
+              const min = r.min !== "" ? Number(r.min) : 50;
+              const max = r.max !== "" ? Number(r.max) : 150;
+              const step = r.step && r.step !== "any" ? Number(r.step) : 5;
+              const snapped = Math.round(pct / step) * step;
+              const clamped = Math.max(min, Math.min(max, snapped));
+              setInputValue(r, String(clamped));
               return;
             }
-            const numericOpts = options
-              .map((o) => ({ opt: o, num: Number(o.value) }))
-              .filter((x) => Number.isFinite(x.num));
-            if (numericOpts.length > 0) {
-              numericOpts.sort(
-                (a, b) => Math.abs(a.num - px) - Math.abs(b.num - px),
-              );
-              setNativeControlValue(control, numericOpts[0].opt.value);
-            }
-            return;
           }
-
-          const min = Number(control.min);
-          const max = Number(control.max);
-          let clamped = px;
-          if (Number.isFinite(min)) clamped = Math.max(min, clamped);
-          if (Number.isFinite(max) && max > min) clamped = Math.min(max, clamped);
-          setNativeControlValue(control, String(clamped));
         };
 
         if (customTitle) {
-          setInputBySelector('input[name="posterTitle"]', customTitle);
+          setBySelector('input[name="posterTitle"]', customTitle);
         }
         if (customSubtitle) {
-          setInputBySelector('input[name="posterSubtitle"]', customSubtitle);
+          setBySelector('input[name="posterSubtitle"]', customSubtitle);
         }
-        applyTerrainkFontSize("title", titleSizePx);
-        applyTerrainkFontSize("subtitle", subtitleSizePx);
+
+        setRangeByLabelPrefix("title size", titleSizePct);
+        setRangeByLabelPrefix("subtitle size", subtitleSizePct);
 
         if (typeof distance === "number" && Number.isFinite(distance)) {
-          setInputBySelector(
-            'input[name="distance"]',
-            String(Math.round(distance)),
-          );
+          setBySelector('input[name="distance"]', String(Math.round(distance)));
         } else if (typeof zoom === "number" && Number.isFinite(zoom)) {
           const meters = Math.round(
             (40075016.686 * Math.cos(0)) / Math.pow(2, zoom + 1),
           );
-          setInputBySelector('input[name="distance"]', String(meters));
+          setBySelector('input[name="distance"]', String(meters));
         }
 
+        // Toggle Terraink's native roadGlow checkbox if present
+        const roadGlowCheckbox = document.querySelector<HTMLInputElement>(
+          'input[type="checkbox"][name="roadGlow"]',
+        );
+        if (roadGlowCheckbox && roadGlowCheckbox.checked !== wantRoadGlow) {
+          roadGlowCheckbox.click();
+        }
+
+        // Toggle Terraink's native showCoordinates checkbox if present
+        const coordsCheckbox = document.querySelector<HTMLInputElement>(
+          'input[type="checkbox"][name="showCoordinates"]',
+        );
+        if (coordsCheckbox && coordsCheckbox.checked !== wantCoords) {
+          coordsCheckbox.click();
+        }
+
+        // Uncheck Landcover, Parks, Overlay markers, and Water layers if checked
         const inputs = Array.from(
           document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
         );
@@ -497,8 +424,10 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         customSubtitle: req.subtitle?.trim() || "",
         distance: req.distance,
         zoom: req.zoom,
-        titleSizePx: titleSize,
-        subtitleSizePx: subtitleSize,
+        titleSizePct: titleSize,
+        subtitleSizePct: subtitleSize,
+        wantRoadGlow: roadGlow,
+        wantCoords: showCoords,
       },
     );
 
@@ -527,16 +456,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           display: none !important;
         }
       `;
-
-    const roadGlowCss = roadGlow
-      ? `
-        .poster-frame canvas,
-        .poster-frame svg {
-          filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.95))
-                  drop-shadow(0 0 5px rgba(255, 255, 255, 0.75)) !important;
-        }
-      `
-      : "";
 
     const bottomBandCss = titleBg
       ? `
@@ -606,7 +525,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
 
         ${bottomBandCss}
         ${fadeCss}
-        ${roadGlowCss}
         ${coordsCss}
       `,
     });
@@ -763,9 +681,14 @@ function buildRenderPayload(
     titleBg: parseBoolParam(source.titleBg, true),
     showCoords: parseBoolParam(source.showCoords, false),
     inverse: parseBoolParam(source.inverse, false),
-    titleSize: parseFontSize(source.titleSize, DEFAULT_TITLE_SIZE),
-    subtitleSize: parseFontSize(source.subtitleSize, DEFAULT_SUBTITLE_SIZE),
-    coordsSize: parseFontSize(source.coordsSize, DEFAULT_COORDS_SIZE),
+    titleSize: parseFontSize(source.titleSize, DEFAULT_TITLE_SIZE, 50, 150),
+    subtitleSize: parseFontSize(
+      source.subtitleSize,
+      DEFAULT_SUBTITLE_SIZE,
+      50,
+      150,
+    ),
+    coordsSize: parseFontSize(source.coordsSize, DEFAULT_COORDS_SIZE, 8, 72),
   };
 }
 
