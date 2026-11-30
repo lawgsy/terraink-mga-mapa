@@ -28,6 +28,8 @@ interface RenderRequest {
   dither?: DitherMode;
   fadeEdges?: boolean;
   roadGlow?: boolean;
+  roadGlowStrength?: number;
+  showBorder?: boolean;
   titleBg?: boolean;
   showCoords?: boolean;
   inverse?: boolean;
@@ -40,6 +42,7 @@ const DEFAULT_TITLE_SIZE = 120;
 const DEFAULT_SUBTITLE_SIZE = 115;
 const DEFAULT_COORDS_SIZE = 14;
 const DEFAULT_FONT_FAMILY = "Righteous";
+const DEFAULT_ROAD_GLOW_STRENGTH = 50;
 
 function parseBoolParam(val: unknown, defaultValue: boolean): boolean {
   if (typeof val === "boolean") return val;
@@ -65,6 +68,13 @@ function parseFontSize(
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function parseStrength(val: unknown, fallback = DEFAULT_ROAD_GLOW_STRENGTH): number {
+  if (val === undefined || val === null || val === "") return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(n)));
 }
 
 function parseFontFamily(val: unknown): string {
@@ -232,6 +242,8 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
   const fontFamily = parseFontFamily(req.fontFamily);
   const fadeEdges = Boolean(req.fadeEdges);
   const roadGlow = Boolean(req.roadGlow);
+  const roadGlowStrength = parseStrength(req.roadGlowStrength);
+  const showBorder = Boolean(req.showBorder);
   const titleBg = req.titleBg !== undefined ? Boolean(req.titleBg) : true;
   const showCoords = Boolean(req.showCoords);
   const inverse = Boolean(req.inverse);
@@ -296,7 +308,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       timeout: 30000,
     });
 
-    // Open the Text panel so range sliders, font picker, and toggles exist in the DOM
     await page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
       const textBtn = buttons.find(
@@ -317,6 +328,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         titleSizePct,
         subtitleSizePct,
         wantRoadGlow,
+        wantBorder,
         wantCoords,
       }) => {
         const setInputValue = (
@@ -443,6 +455,13 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           roadGlowCheckbox.click();
         }
 
+        const borderCheckbox = document.querySelector<HTMLInputElement>(
+          'input[type="checkbox"][name="showBorder"]',
+        );
+        if (borderCheckbox && borderCheckbox.checked !== wantBorder) {
+          borderCheckbox.click();
+        }
+
         const coordsCheckbox = document.querySelector<HTMLInputElement>(
           'input[type="checkbox"][name="showCoordinates"]',
         );
@@ -480,9 +499,31 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         titleSizePct: titleSize,
         subtitleSizePct: subtitleSize,
         wantRoadGlow: roadGlow,
+        wantBorder: showBorder,
         wantCoords: showCoords,
       },
     );
+
+    const glowRatio = roadGlow ? roadGlowStrength / 100 : 0;
+    const glowBlurPx = Number((glowRatio * 8).toFixed(2));
+    const glowAlpha = Number((glowRatio * 0.75).toFixed(2));
+    const roadGlowCss =
+      roadGlow && glowRatio > 0
+        ? `
+          .poster-frame canvas,
+          .poster-frame .maplibregl-canvas {
+            filter: drop-shadow(0 0 ${glowBlurPx}px rgba(255, 255, 255, ${glowAlpha})) !important;
+          }
+        `
+        : "";
+
+    const borderCss = showBorder
+      ? ""
+      : `
+        .poster-frame .poster-border-band {
+          display: none !important;
+        }
+      `;
 
     const fadeCss = fadeEdges
       ? `
@@ -558,7 +599,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         .poster-frame .poster-credits,
         .poster-frame .poster-divider,
         .poster-frame .poster-template-frame,
-        .poster-frame .poster-border-band,
         .poster-frame .maplibregl-control-container {
           display: none !important;
         }
@@ -576,6 +616,8 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           box-shadow: none !important;
         }
 
+        ${roadGlowCss}
+        ${borderCss}
         ${bottomBandCss}
         ${fadeCss}
         ${coordsCss}
@@ -732,6 +774,8 @@ function buildRenderPayload(
     dither: parseDither(source.dither),
     fadeEdges: parseBoolParam(source.fadeEdges, false),
     roadGlow: parseBoolParam(source.roadGlow, false),
+    roadGlowStrength: parseStrength(source.roadGlowStrength),
+    showBorder: parseBoolParam(source.showBorder, false),
     titleBg: parseBoolParam(source.titleBg, true),
     showCoords: parseBoolParam(source.showCoords, false),
     inverse: parseBoolParam(source.inverse, false),
