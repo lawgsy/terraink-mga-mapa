@@ -361,21 +361,26 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
 
     const coordsCss = showCoords
       ? `
-        .poster-frame [class*="coord"],
-        .poster-frame [class*="latlon"],
+        .poster-frame .poster-text-overlay small,
+        .poster-frame .poster-text-overlay [class*="coord"],
+        .poster-frame .poster-text-overlay [class*="latlon"],
         .poster-frame .poster-coords {
           display: block !important;
+          font-size: clamp(14px, 1.7vw, 18px) !important;
+          line-height: 1.25 !important;
+          font-weight: 500 !important;
         }
       `
       : `
-        .poster-frame [class*="coord"],
-        .poster-frame [class*="latlon"],
+        .poster-frame .poster-text-overlay small,
+        .poster-frame .poster-text-overlay [class*="coord"],
+        .poster-frame .poster-text-overlay [class*="latlon"],
         .poster-frame .poster-coords {
           display: none !important;
         }
       `;
 
-    // Bottom 1/4th (25% height) white band while leaving text layout untouched
+    // Bottom 1/4th (25% height) white band while keeping text in its natural position
     const bottomBandCss = titleBg
       ? `
         .poster-frame::before {
@@ -391,6 +396,27 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         }
       `
       : "";
+
+    const textSizesCss = `
+      .poster-frame .poster-text-overlay {
+        border: none !important;
+        box-shadow: none !important;
+      }
+      .poster-frame .poster-text-overlay h1,
+      .poster-frame .poster-text-overlay [class*="title"]:not([class*="subtitle"]) {
+        font-size: clamp(26px, 3.4vw, 38px) !important;
+        line-height: 1.12 !important;
+        font-weight: 700 !important;
+      }
+      .poster-frame .poster-text-overlay h2,
+      .poster-frame .poster-text-overlay h3,
+      .poster-frame .poster-text-overlay p,
+      .poster-frame .poster-text-overlay [class*="subtitle"] {
+        font-size: clamp(18px, 2.3vw, 25px) !important;
+        line-height: 1.22 !important;
+        font-weight: 500 !important;
+      }
+    `;
 
     await page.addStyleTag({
       content: `
@@ -418,14 +444,10 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           box-shadow: none !important;
         }
 
-        .poster-frame .poster-text-overlay {
-          border: none !important;
-          box-shadow: none !important;
-        }
-
         ${bottomBandCss}
         ${fadeCss}
         ${roadGlowCss}
+        ${textSizesCss}
         ${coordsCss}
       `,
     });
