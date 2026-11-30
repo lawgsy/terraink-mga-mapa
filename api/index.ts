@@ -151,6 +151,18 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         .poster-frame .maplibregl-control-container {
           display: none !important;
         }
+
+        .poster-frame {
+          --poster-aspect: 0.6 !important;
+          border: none !important;
+          outline: none !important;
+          box-shadow: none !important;
+        }
+
+        .poster-frame .poster-text-overlay {
+          border: none !important;
+          box-shadow: none !important;
+        }
       `,
     });
 
