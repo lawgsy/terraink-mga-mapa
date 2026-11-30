@@ -5,7 +5,7 @@ WORKDIR /app
 COPY --from=oven/bun:1 /usr/local/bin/bun /usr/local/bin/bun
 
 COPY package.json ./
-RUN bun install
+RUN bun install && bunx playwright install chromium
 
 COPY index.ts ./
 
