@@ -135,6 +135,11 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
 
     await page.addStyleTag({
       content: `
+        .dsk-loc-bar,
+        .location-search-stack,
+        .location-search-main-row,
+        .location-search-icons,
+        .icon-only-btn.location-row-icon-btn,
         .poster-frame .map-controls,
         .poster-frame .map-control-btn,
         .poster-frame .poster-fade,
