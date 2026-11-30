@@ -43,8 +43,12 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
     ],
   };
 
+//   const userDefaultsPayload = {
+//     theme: "contrast",
+//     fontFamily: "Righteous",
+//   };
   const userDefaultsPayload = {
-    theme: "contrast",
+    theme: "contrast_zones",
     fontFamily: "Righteous",
   };
 
@@ -82,6 +86,16 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
     await page.goto(TERRAINK_URL, {
       waitUntil: "networkidle",
       timeout: 30000,
+    });
+    await page.addStyleTag({
+      content: `
+        .poster-frame .map-controls,
+        .poster-frame .poster-divider,
+        .poster-frame .poster-template-frame,
+        .poster-frame .poster-border-band {
+          display: none !important;
+        }
+      `,
     });
 
     // Uncheck Landcover and Parks if checked in the UI so only water, roads, rail, and aeroway remain
