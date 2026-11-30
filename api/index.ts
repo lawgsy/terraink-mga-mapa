@@ -38,6 +38,8 @@ interface RenderRequest {
   coordsSize?: number;
 }
 
+const MIN_DISTANCE = 100;
+const MAX_DISTANCE = 20000000;
 const DEFAULT_TITLE_SIZE = 120;
 const DEFAULT_SUBTITLE_SIZE = 115;
 const DEFAULT_COORDS_SIZE = 14;
@@ -56,6 +58,13 @@ function parseBoolParam(val: unknown, defaultValue: boolean): boolean {
     }
   }
   return defaultValue;
+}
+
+function parseDistance(val: unknown): number | undefined {
+  if (val === undefined || val === null || val === "") return undefined;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, n));
 }
 
 function parseFontSize(
@@ -330,6 +339,8 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         wantRoadGlow,
         wantBorders,
         wantCoords,
+        minDist,
+        maxDist,
       }) => {
         const setInputValue = (
           el: HTMLInputElement | HTMLSelectElement,
@@ -439,13 +450,30 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         setRangeByLabelPrefix("title size", titleSizePct);
         setRangeByLabelPrefix("subtitle size", subtitleSizePct);
 
-        if (typeof distance === "number" && Number.isFinite(distance)) {
-          setBySelector('input[name="distance"]', String(Math.round(distance)));
-        } else if (typeof zoom === "number" && Number.isFinite(zoom)) {
-          const meters = Math.round(
-            (40075016.686 * Math.cos(0)) / Math.pow(2, zoom + 1),
+        const rawMeters =
+          typeof distance === "number" && Number.isFinite(distance)
+            ? distance
+            : typeof zoom === "number" && Number.isFinite(zoom)
+              ? (40075016.686 * Math.cos(0)) / Math.pow(2, zoom + 1)
+              : undefined;
+
+        if (rawMeters !== undefined) {
+          const clampedMeters = Math.max(minDist, Math.min(maxDist, rawMeters));
+          const logSlider = document.querySelector<HTMLInputElement>(
+            'input[type="range"][name="distance-slider-log"]',
           );
-          setBySelector('input[name="distance"]', String(meters));
+          if (logSlider) {
+            const sMin = Number(logSlider.min || 0);
+            const sMax = Number(logSlider.max || 1000);
+            const ratio =
+              Math.log(clampedMeters / minDist) / Math.log(maxDist / minDist);
+            const sliderVal = Math.max(
+              sMin,
+              Math.min(sMax, Math.round(sMin + ratio * (sMax - sMin))),
+            );
+            setInputValue(logSlider, String(sliderVal));
+          }
+          setBySelector('input[name="distance"]', String(Math.round(clampedMeters)));
         }
 
         const roadGlowCheckbox = document.querySelector<HTMLInputElement>(
@@ -501,6 +529,8 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         wantRoadGlow: roadGlow,
         wantBorders: showBorders,
         wantCoords: showCoords,
+        minDist: MIN_DISTANCE,
+        maxDist: MAX_DISTANCE,
       },
     );
 
@@ -738,12 +768,8 @@ function buildRenderPayload(
   lat: number,
   lon: number,
 ): RenderRequest {
-  const distanceRaw = source.distance;
+  const distance = parseDistance(source.distance);
   const zoomRaw = source.zoom;
-  const distance =
-    distanceRaw !== undefined && distanceRaw !== null && distanceRaw !== ""
-      ? Number(distanceRaw)
-      : undefined;
   const zoom =
     zoomRaw !== undefined && zoomRaw !== null && zoomRaw !== ""
       ? Number(zoomRaw)
@@ -758,8 +784,7 @@ function buildRenderPayload(
     subtitle: typeof source.subtitle === "string" ? source.subtitle : undefined,
     lat,
     lon,
-    distance:
-      distance !== undefined && Number.isFinite(distance) ? distance : undefined,
+    distance,
     zoom: zoom !== undefined && Number.isFinite(zoom) ? zoom : undefined,
     fontFamily: parseFontFamily(source.fontFamily),
     dither: parseDither(source.dither),
