@@ -24,6 +24,7 @@ interface RenderRequest {
   lon: number;
   distance?: number;
   zoom?: number;
+  fontFamily?: string;
   dither?: DitherMode;
   fadeEdges?: boolean;
   roadGlow?: boolean;
@@ -38,6 +39,7 @@ interface RenderRequest {
 const DEFAULT_TITLE_SIZE = 120;
 const DEFAULT_SUBTITLE_SIZE = 115;
 const DEFAULT_COORDS_SIZE = 14;
+const DEFAULT_FONT_FAMILY = "Righteous";
 
 function parseBoolParam(val: unknown, defaultValue: boolean): boolean {
   if (typeof val === "boolean") return val;
@@ -63,6 +65,13 @@ function parseFontSize(
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function parseFontFamily(val: unknown): string {
+  if (typeof val === "string" && val.trim()) {
+    return val.trim();
+  }
+  return DEFAULT_FONT_FAMILY;
 }
 
 function parseDither(val: unknown): DitherMode {
@@ -171,7 +180,7 @@ async function applyEinkPostProcessing(
   }
 
   if (dither === "none") {
-    return await pipeline.png().toBuffer();
+    return await pipeline.png({ compressionLevel: 9 }).toBuffer();
   }
 
   if (dither === "grayscale") {
@@ -180,7 +189,7 @@ async function applyEinkPostProcessing(
       .normalise({ lower: 2, upper: 98 })
       .sharpen({ sigma: 1.0, m1: 1.2, m2: 1.5 })
       .linear(1.25, -28)
-      .png({ palette: true, colours: 4, dither: 0.65 })
+      .png({ palette: true, colours: 4, dither: 0.65, compressionLevel: 9 })
       .toBuffer();
   }
 
@@ -211,7 +220,7 @@ async function applyEinkPostProcessing(
       channels: 1,
     },
   })
-    .png({ palette: true, colours: levels, dither: 0 })
+    .png({ palette: true, colours: levels, dither: 0, compressionLevel: 9 })
     .toBuffer();
 }
 
@@ -220,6 +229,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
   const country = (req.subtitle ?? req.country ?? "").trim();
   const label = buildLocationLabel(req, city, country);
   const id = `x4:${req.lat.toFixed(5)},${req.lon.toFixed(5)}`;
+  const fontFamily = parseFontFamily(req.fontFamily);
   const fadeEdges = Boolean(req.fadeEdges);
   const roadGlow = Boolean(req.roadGlow);
   const titleBg = req.titleBg !== undefined ? Boolean(req.titleBg) : true;
@@ -247,7 +257,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
 
   const userDefaultsPayload = {
     theme: "contrast_zones",
-    fontFamily: "Righteous",
+    fontFamily,
   };
 
   const browser = await chromium.launch({
@@ -286,7 +296,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       timeout: 30000,
     });
 
-    // Open the Text panel so range sliders and toggles exist in the DOM
+    // Open the Text panel so range sliders, font picker, and toggles exist in the DOM
     await page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
       const textBtn = buttons.find(
@@ -303,6 +313,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         customSubtitle,
         distance,
         zoom,
+        selectedFont,
         titleSizePct,
         subtitleSizePct,
         wantRoadGlow,
@@ -328,6 +339,48 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           if (!el) return false;
           setInputValue(el, val);
           return true;
+        };
+
+        const selectTerrainkFont = (fontName: string) => {
+          const target = fontName.trim().toLowerCase();
+          if (!target) return;
+
+          if (!document.querySelector(".font-picker-list")) {
+            const triggers = Array.from(
+              document.querySelectorAll<HTMLElement>("button, [role='button']"),
+            );
+            const pickerTrigger = triggers.find((el) =>
+              /\bfont\b/i.test(
+                (el.getAttribute("aria-label") || el.textContent || "").trim(),
+              ),
+            );
+            if (pickerTrigger) {
+              pickerTrigger.click();
+            }
+          }
+
+          const options = Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+              ".font-picker-list .font-picker-option",
+            ),
+          );
+          const match = options.find((btn) => {
+            const labelText = (btn.textContent || "")
+              .replace(/\(default\)/i, "")
+              .trim()
+              .toLowerCase();
+            const inlineFont = (btn.style.fontFamily || "").toLowerCase();
+            return (
+              labelText === target ||
+              inlineFont.includes(`"${target}"`) ||
+              inlineFont.includes(target)
+            );
+          });
+
+          if (match) {
+            match.click();
+            match.dispatchEvent(new Event("change", { bubbles: true }));
+          }
         };
 
         const setRangeByLabelPrefix = (
@@ -362,6 +415,8 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           }
         };
 
+        selectTerrainkFont(selectedFont);
+
         if (customTitle) {
           setBySelector('input[name="posterTitle"]', customTitle);
         }
@@ -381,7 +436,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           setBySelector('input[name="distance"]', String(meters));
         }
 
-        // Toggle Terraink's native roadGlow checkbox if present
         const roadGlowCheckbox = document.querySelector<HTMLInputElement>(
           'input[type="checkbox"][name="roadGlow"]',
         );
@@ -389,7 +443,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           roadGlowCheckbox.click();
         }
 
-        // Toggle Terraink's native showCoordinates checkbox if present
         const coordsCheckbox = document.querySelector<HTMLInputElement>(
           'input[type="checkbox"][name="showCoordinates"]',
         );
@@ -397,7 +450,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           coordsCheckbox.click();
         }
 
-        // Uncheck Landcover, Parks, Overlay markers, and Water layers if checked
         const inputs = Array.from(
           document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
         );
@@ -424,6 +476,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         customSubtitle: req.subtitle?.trim() || "",
         distance: req.distance,
         zoom: req.zoom,
+        selectedFont: fontFamily,
         titleSizePct: titleSize,
         subtitleSizePct: subtitleSize,
         wantRoadGlow: roadGlow,
@@ -675,6 +728,7 @@ function buildRenderPayload(
     distance:
       distance !== undefined && Number.isFinite(distance) ? distance : undefined,
     zoom: zoom !== undefined && Number.isFinite(zoom) ? zoom : undefined,
+    fontFamily: parseFontFamily(source.fontFamily),
     dither: parseDither(source.dither),
     fadeEdges: parseBoolParam(source.fadeEdges, false),
     roadGlow: parseBoolParam(source.roadGlow, false),
