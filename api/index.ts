@@ -317,20 +317,22 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       timeout: 30000,
     });
 
-    await page.evaluate(() => {
-      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
-      const textBtn = buttons.find(
-        (b) => (b.textContent || "").trim().toLowerCase() === "text",
-      );
-      if (textBtn) {
-        textBtn.click();
-      }
-    });
+    const openTextTab = async () => {
+      await page.evaluate(() => {
+        const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
+        const textBtn = buttons.find(
+          (b) => (b.textContent || "").trim().toLowerCase() === "text",
+        );
+        if (textBtn) {
+          textBtn.click();
+        }
+      });
+    };
+
+    await openTextTab();
 
     await page.evaluate(
       ({
-        customTitle,
-        customSubtitle,
         distance,
         zoom,
         selectedFont,
@@ -439,14 +441,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         };
 
         selectTerrainkFont(selectedFont);
-
-        if (customTitle) {
-          setBySelector('input[name="posterTitle"]', customTitle);
-        }
-        if (customSubtitle) {
-          setBySelector('input[name="posterSubtitle"]', customSubtitle);
-        }
-
         setRangeByLabelPrefix("title size", titleSizePct);
         setRangeByLabelPrefix("subtitle size", subtitleSizePct);
 
@@ -519,8 +513,6 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         }
       },
       {
-        customTitle: req.title?.trim() || "",
-        customSubtitle: req.subtitle?.trim() || "",
         distance: req.distance,
         zoom: req.zoom,
         selectedFont: fontFamily,
@@ -531,6 +523,88 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         wantCoords: showCoords,
         minDist: MIN_DISTANCE,
         maxDist: MAX_DISTANCE,
+      },
+    );
+
+    await openTextTab();
+    await page.evaluate(
+      ({ customTitle, customSubtitle }) => {
+        const applyTextField = (
+          selectors: string[],
+          labelMatch: RegExp,
+          value: string,
+        ) => {
+          let el: HTMLInputElement | null = null;
+          for (const sel of selectors) {
+            const candidate = document.querySelector<HTMLInputElement>(sel);
+            if (candidate) {
+              el = candidate;
+              break;
+            }
+          }
+          if (!el) {
+            const textInputs = Array.from(
+              document.querySelectorAll<HTMLInputElement>(
+                'input[type="text"], input:not([type])',
+              ),
+            );
+            el =
+              textInputs.find((inp) => {
+                const desc = [
+                  inp.name,
+                  inp.id,
+                  inp.placeholder,
+                  inp.getAttribute("aria-label"),
+                  inp.closest("label")?.textContent,
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return labelMatch.test(desc);
+              }) || null;
+          }
+          if (!el) return;
+
+          const proto = window.HTMLInputElement.prototype;
+          const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")
+            ?.set;
+          el.focus();
+          nativeSetter?.call(el, value);
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          el.blur();
+        };
+
+        if (customTitle) {
+          applyTextField(
+            [
+              'input[name="posterTitle"]',
+              'input[name="customTitle"]',
+              'input[name="title"]',
+              'input[id*="poster-title" i]',
+              'input[id*="title" i]',
+            ],
+            /\btitle\b(?!\s*size)/i,
+            customTitle,
+          );
+        }
+
+        if (customSubtitle) {
+          applyTextField(
+            [
+              'input[name="posterSubtitle"]',
+              'input[name="customSubtitle"]',
+              'input[name="subtitle"]',
+              'input[id*="poster-subtitle" i]',
+              'input[id*="subtitle" i]',
+            ],
+            /\bsubtitle\b(?!\s*size)/i,
+            customSubtitle,
+          );
+        }
+      },
+      {
+        customTitle: req.title?.trim() || "",
+        customSubtitle: req.subtitle?.trim() || "",
       },
     );
 
