@@ -29,7 +29,7 @@ interface RenderRequest {
   fadeEdges?: boolean;
   roadGlow?: boolean;
   roadGlowStrength?: number;
-  showBorder?: boolean;
+  showBorders?: boolean;
   titleBg?: boolean;
   showCoords?: boolean;
   inverse?: boolean;
@@ -243,7 +243,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
   const fadeEdges = Boolean(req.fadeEdges);
   const roadGlow = Boolean(req.roadGlow);
   const roadGlowStrength = parseStrength(req.roadGlowStrength);
-  const showBorder = Boolean(req.showBorder);
+  const showBorders = req.showBorders !== undefined ? Boolean(req.showBorders) : true;
   const titleBg = req.titleBg !== undefined ? Boolean(req.titleBg) : true;
   const showCoords = Boolean(req.showCoords);
   const inverse = Boolean(req.inverse);
@@ -328,7 +328,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         titleSizePct,
         subtitleSizePct,
         wantRoadGlow,
-        wantBorder,
+        wantBorders,
         wantCoords,
       }) => {
         const setInputValue = (
@@ -455,11 +455,11 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           roadGlowCheckbox.click();
         }
 
-        const borderCheckbox = document.querySelector<HTMLInputElement>(
-          'input[type="checkbox"][name="showBorder"]',
+        const bordersCheckbox = document.querySelector<HTMLInputElement>(
+          'input[type="checkbox"][name="includeBorders"]',
         );
-        if (borderCheckbox && borderCheckbox.checked !== wantBorder) {
-          borderCheckbox.click();
+        if (bordersCheckbox && bordersCheckbox.checked !== wantBorders) {
+          bordersCheckbox.click();
         }
 
         const coordsCheckbox = document.querySelector<HTMLInputElement>(
@@ -499,7 +499,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         titleSizePct: titleSize,
         subtitleSizePct: subtitleSize,
         wantRoadGlow: roadGlow,
-        wantBorder: showBorder,
+        wantBorders: showBorders,
         wantCoords: showCoords,
       },
     );
@@ -766,7 +766,7 @@ function buildRenderPayload(
     fadeEdges: parseBoolParam(source.fadeEdges, false),
     roadGlow: parseBoolParam(source.roadGlow, false),
     roadGlowStrength: parseStrength(source.roadGlowStrength),
-    showBorder: parseBoolParam(source.showBorder, false),
+    showBorders: parseBoolParam(source.showBorders, true),
     titleBg: parseBoolParam(source.titleBg, true),
     showCoords: parseBoolParam(source.showCoords, false),
     inverse: parseBoolParam(source.inverse, false),
