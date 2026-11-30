@@ -122,7 +122,6 @@ function errorDiffuseGrayscale(
         diffuseError(work, width, height, x, y + 1, err, 5 / 16);
         diffuseError(work, width, height, x + 1, y + 1, err, 1 / 16);
       } else {
-        // Atkinson: 1/8 to 6 neighbors (6/8 diffused, 2/8 intentionally discarded for crisp e-ink contrast)
         const w = 1 / 8;
         diffuseError(work, width, height, x + 1, y, err, w);
         diffuseError(work, width, height, x + 2, y, err, w);
@@ -166,7 +165,6 @@ async function applyEinkPostProcessing(
       .toBuffer();
   }
 
-  // For floyd, floyd2, atkinson, and atkinson2: prep contrast in grayscale, then run error diffusion
   const { data: grayData, info } = await pipeline
     .grayscale()
     .normalise({ lower: 2, upper: 98 })
@@ -295,6 +293,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           setInputValue('input[name="distance"]', String(meters));
         }
 
+        // Uncheck Landcover, Parks, Overlay markers, and Water layers if present
         const inputs = Array.from(
           document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
         );
@@ -304,7 +303,12 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
             (key.includes("landcover") ||
               key.includes("park") ||
               key.includes("showmarkers") ||
-              key === "markers") &&
+              key === "markers" ||
+              key.includes("water") ||
+              key.includes("river") ||
+              key.includes("sea") ||
+              key.includes("lake") ||
+              key.includes("ocean")) &&
             input.checked
           ) {
             input.click();
@@ -334,7 +338,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
             to bottom,
             rgba(255, 255, 255, 0.85) 0%,
             rgba(255, 255, 255, 0) 14%,
-            rgba(255, 255, 255, 0) 75%,
+            rgba(255, 255, 255, 0) 86%,
             rgba(255, 255, 255, 0.85) 100%
           );
         }
@@ -361,11 +365,9 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         .poster-frame [class*="latlon"],
         .poster-frame .poster-coords {
           display: block !important;
-          font-size: 16px !important;
-          line-height: 1.3 !important;
-          font-weight: 600 !important;
-          color: #222222 !important;
-          margin-top: 4px !important;
+          font-size: 13px !important;
+          line-height: 1.25 !important;
+          font-weight: 500 !important;
         }
       `
       : `
@@ -376,81 +378,58 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         }
       `;
 
-    // Bottom 1/4th (25% height) white backing band starting from bottom edge upward
-    const titleBgCss = titleBg
+    // Top 1/4th (25% height) white band behind the poster while leaving .poster-text-overlay in place
+    const topBandCss = titleBg
       ? `
-        .poster-frame .poster-text-overlay {
-          position: absolute !important;
-          left: 0 !important;
-          right: 0 !important;
-          bottom: 0 !important;
-          width: 100% !important;
-          height: 25% !important;
-          min-height: 25% !important;
-          max-height: 25% !important;
-          display: flex !important;
-          flex-direction: column !important;
-          justify-content: center !important;
-          background: #ffffff !important;
-          color: #111111 !important;
-          padding: 14px 20px 18px !important;
-          border: none !important;
-          border-top: 2px solid #111111 !important;
-          border-radius: 0 !important;
-          box-shadow: none !important;
-          z-index: 6 !important;
-          box-sizing: border-box !important;
-          overflow: hidden !important;
+        .poster-frame::before {
+          content: "";
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: 25%;
+          background: #ffffff;
+          pointer-events: none;
+          z-index: 1;
         }
-        .poster-frame .poster-text-overlay * {
-          background: transparent !important;
-          color: #111111 !important;
-          padding: 0 !important;
-          border-radius: 0 !important;
-          box-shadow: none !important;
-        }
-        .poster-frame .poster-text-overlay h1,
-        .poster-frame .poster-text-overlay [class*="title"]:not([class*="subtitle"]) {
-          font-size: clamp(24px, 3.2vw, 36px) !important;
-          line-height: 1.12 !important;
-          font-weight: 700 !important;
-          margin: 0 0 6px 0 !important;
-        }
-        .poster-frame .poster-text-overlay h2,
-        .poster-frame .poster-text-overlay h3,
-        .poster-frame .poster-text-overlay p,
-        .poster-frame .poster-text-overlay [class*="subtitle"] {
-          font-size: clamp(14px, 1.8vw, 20px) !important;
-          line-height: 1.25 !important;
-          font-weight: 500 !important;
-          margin: 0 !important;
-        }
-        ${!showCoords ? `
-        .poster-frame .poster-text-overlay small,
-        .poster-frame .poster-text-overlay [class*="coord"],
-        .poster-frame .poster-text-overlay [class*="latlon"] {
-          display: none !important;
-        }` : ""}
       `
-      : `
-        .poster-frame .poster-text-overlay {
-          background: transparent !important;
-          border: none !important;
-          box-shadow: none !important;
-        }
-        .poster-frame .poster-text-overlay h1,
-        .poster-frame .poster-text-overlay [class*="title"]:not([class*="subtitle"]) {
-          font-size: clamp(24px, 3.2vw, 36px) !important;
-          line-height: 1.12 !important;
-        }
-        .poster-frame .poster-text-overlay h2,
-        .poster-frame .poster-text-overlay h3,
-        .poster-frame .poster-text-overlay p,
-        .poster-frame .poster-text-overlay [class*="subtitle"] {
-          font-size: clamp(14px, 1.8vw, 20px) !important;
-          line-height: 1.25 !important;
-        }
-      `;
+      : "";
+
+    const textHierarchyCss = `
+      .poster-frame .poster-text-overlay {
+        position: relative;
+        z-index: 5;
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+      .poster-frame .poster-text-overlay h1,
+      .poster-frame .poster-text-overlay [class*="title"]:not([class*="subtitle"]) {
+        font-size: clamp(24px, 3.2vw, 36px) !important;
+        line-height: 1.12 !important;
+        font-weight: 700 !important;
+      }
+      .poster-frame .poster-text-overlay h2,
+      .poster-frame .poster-text-overlay h3,
+      .poster-frame .poster-text-overlay p,
+      .poster-frame .poster-text-overlay [class*="subtitle"] {
+        font-size: clamp(15px, 1.9vw, 21px) !important;
+        line-height: 1.25 !important;
+        font-weight: 500 !important;
+      }
+      .poster-frame .poster-text-overlay small,
+      .poster-frame .poster-text-overlay [class*="coord"],
+      .poster-frame .poster-text-overlay [class*="latlon"] {
+        font-size: clamp(11px, 1.3vw, 14px) !important;
+        line-height: 1.2 !important;
+      }
+      ${!showCoords ? `
+      .poster-frame .poster-text-overlay small,
+      .poster-frame .poster-text-overlay [class*="coord"],
+      .poster-frame .poster-text-overlay [class*="latlon"] {
+        display: none !important;
+      }` : ""}
+    `;
 
     await page.addStyleTag({
       content: `
@@ -478,10 +457,11 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           box-shadow: none !important;
         }
 
+        ${topBandCss}
         ${fadeCss}
         ${roadGlowCss}
         ${coordsCss}
-        ${titleBgCss}
+        ${textHierarchyCss}
       `,
     });
 
@@ -628,7 +608,8 @@ function buildRenderPayload(
     subtitle: typeof source.subtitle === "string" ? source.subtitle : undefined,
     lat,
     lon,
-    distance: distance !== undefined && Number.isFinite(distance) ? distance : undefined,
+    distance:
+      distance !== undefined && Number.isFinite(distance) ? distance : undefined,
     zoom: zoom !== undefined && Number.isFinite(zoom) ? zoom : undefined,
     dither: parseDither(source.dither),
     fadeEdges: parseBoolParam(source.fadeEdges, false),
