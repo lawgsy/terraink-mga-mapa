@@ -3,7 +3,8 @@ import sharp from "sharp";
 
 const PORT = Number(process.env.PORT || 3000);
 const TERRAINK_URL = process.env.TERRAINK_URL || "http://terraink:80";
-const NOMINATIM_UA = "MgaMapaCrossPointPlugin/1.0 (contact@example.com)";
+// const NOMINATIM_UA = "MgaMapaCrossPointPlugin/1.0 (contact@example.com)";
+const NOMINATIM_UA = "MgaMapaTerrainkX4/1.0 (https://github.com/crosspoint-reader/crosspoint-reader)";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -28,9 +29,17 @@ async function searchPlaces(query: string) {
   url.searchParams.set("addressdetails", "1");
   url.searchParams.set("limit", "10");
 
-  const res = await fetch(url.toString(), {
-    headers: { "User-Agent": NOMINATIM_UA, "Accept-Language": "en" },
-  });
+//   const res = await fetch(url.toString(), {
+//     headers: { "User-Agent": NOMINATIM_UA, "Accept-Language": "en" },
+//   });
+    const res = await fetch(url.toString(), {
+    headers: {
+        "User-Agent": NOMINATIM_UA,
+        "Referer": TERRAINK_URL,
+        "Accept": "application/json",
+        "Accept-Language": "en",
+    },
+    });
   if (!res.ok) throw new Error(`Nominatim search failed: ${res.status}`);
   const rows = (await res.json()) as Array<any>;
 
@@ -62,9 +71,17 @@ async function reversePlace(lat: number, lon: number) {
   url.searchParams.set("format", "jsonv2");
   url.searchParams.set("addressdetails", "1");
 
-  const res = await fetch(url.toString(), {
-    headers: { "User-Agent": NOMINATIM_UA, "Accept-Language": "en" },
-  });
+//   const res = await fetch(url.toString(), {
+//     headers: { "User-Agent": NOMINATIM_UA, "Accept-Language": "en" },
+//   });
+    const res = await fetch(url.toString(), {
+    headers: {
+        "User-Agent": NOMINATIM_UA,
+        "Referer": TERRAINK_URL,
+        "Accept": "application/json",
+        "Accept-Language": "en",
+    },
+    });
   if (!res.ok) throw new Error(`Nominatim reverse failed: ${res.status}`);
   const data = (await res.json()) as any;
   const addr = data.address || {};
