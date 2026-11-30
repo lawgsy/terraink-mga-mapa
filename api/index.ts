@@ -6,6 +6,14 @@ const TERRAINK_URL = process.env.TERRAINK_URL || "http://terraink:80";
 const NOMINATIM_UA =
   "MgaMapaTerrainkX4/1.0 (https://github.com/crosspoint-reader/crosspoint-reader)";
 
+type DitherMode =
+  | "none"
+  | "grayscale"
+  | "floyd"
+  | "floyd2"
+  | "atkinson"
+  | "atkinson2";
+
 interface RenderRequest {
   name?: string;
   country?: string;
@@ -16,11 +24,12 @@ interface RenderRequest {
   lon: number;
   distance?: number;
   zoom?: number;
-  dither?: "none" | "grayscale" | "floyd";
+  dither?: DitherMode;
   fadeEdges?: boolean;
   roadGlow?: boolean;
   titleBg?: boolean;
   showCoords?: boolean;
+  inverse?: boolean;
 }
 
 function parseBoolParam(val: unknown, defaultValue: boolean): boolean {
@@ -37,6 +46,20 @@ function parseBoolParam(val: unknown, defaultValue: boolean): boolean {
   return defaultValue;
 }
 
+function parseDither(val: unknown): DitherMode {
+  if (
+    val === "none" ||
+    val === "grayscale" ||
+    val === "floyd" ||
+    val === "floyd2" ||
+    val === "atkinson" ||
+    val === "atkinson2"
+  ) {
+    return val;
+  }
+  return "grayscale";
+}
+
 function buildLocationLabel(
   req: RenderRequest,
   city: string,
@@ -51,36 +74,127 @@ function buildLocationLabel(
   );
 }
 
+function quantizeLevel(value: number, levels: number): number {
+  if (levels <= 1) return value >= 128 ? 255 : 0;
+  const step = 255 / (levels - 1);
+  const idx = Math.max(0, Math.min(levels - 1, Math.round(value / step)));
+  return Math.round(idx * step);
+}
+
+function diffuseError(
+  buf: Float32Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  err: number,
+  weight: number,
+): void {
+  if (x < 0 || x >= width || y < 0 || y >= height) return;
+  const idx = y * width + x;
+  buf[idx] = Math.max(0, Math.min(255, buf[idx] + err * weight));
+}
+
+function errorDiffuseGrayscale(
+  gray: Uint8Array,
+  width: number,
+  height: number,
+  levels: number,
+  algorithm: "floyd" | "atkinson",
+): Uint8Array {
+  const work = new Float32Array(gray.length);
+  for (let i = 0; i < gray.length; i++) {
+    work[i] = gray[i];
+  }
+  const out = new Uint8Array(gray.length);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      const oldVal = work[idx];
+      const newVal = quantizeLevel(oldVal, levels);
+      out[idx] = newVal;
+      const err = oldVal - newVal;
+
+      if (algorithm === "floyd") {
+        diffuseError(work, width, height, x + 1, y, err, 7 / 16);
+        diffuseError(work, width, height, x - 1, y + 1, err, 3 / 16);
+        diffuseError(work, width, height, x, y + 1, err, 5 / 16);
+        diffuseError(work, width, height, x + 1, y + 1, err, 1 / 16);
+      } else {
+        // Atkinson: 1/8 to 6 neighbors (6/8 diffused, 2/8 intentionally discarded for crisp e-ink contrast)
+        const w = 1 / 8;
+        diffuseError(work, width, height, x + 1, y, err, w);
+        diffuseError(work, width, height, x + 2, y, err, w);
+        diffuseError(work, width, height, x - 1, y + 1, err, w);
+        diffuseError(work, width, height, x, y + 1, err, w);
+        diffuseError(work, width, height, x + 1, y + 1, err, w);
+        diffuseError(work, width, height, x, y + 2, err, w);
+      }
+    }
+  }
+
+  return out;
+}
+
 async function applyEinkPostProcessing(
   rawPng: Buffer,
-  dither: RenderRequest["dither"] = "grayscale",
+  dither: DitherMode = "grayscale",
+  inverse = false,
 ): Promise<Buffer> {
-  const resized = sharp(rawPng).resize(480, 800, {
+  let pipeline = sharp(rawPng).resize(480, 800, {
     fit: "cover",
     position: "centre",
     kernel: sharp.kernel.lanczos3,
   });
 
-  if (dither === "none") {
-    return await resized.png().toBuffer();
+  if (inverse) {
+    pipeline = pipeline.negate({ alpha: false });
   }
 
-  if (dither === "floyd") {
-    return await resized
+  if (dither === "none") {
+    return await pipeline.png().toBuffer();
+  }
+
+  if (dither === "grayscale") {
+    return await pipeline
       .grayscale()
       .normalise({ lower: 2, upper: 98 })
-      .sharpen({ sigma: 1.2, m1: 1.5, m2: 2.0 })
-      .linear(1.35, -35)
-      .png({ palette: true, colours: 2, dither: 1.0 })
+      .sharpen({ sigma: 1.0, m1: 1.2, m2: 1.5 })
+      .linear(1.25, -28)
+      .png({ palette: true, colours: 4, dither: 0.65 })
       .toBuffer();
   }
 
-  return await resized
+  // For floyd, floyd2, atkinson, and atkinson2: prep contrast in grayscale, then run error diffusion
+  const { data: grayData, info } = await pipeline
     .grayscale()
     .normalise({ lower: 2, upper: 98 })
-    .sharpen({ sigma: 1.0, m1: 1.2, m2: 1.5 })
-    .linear(1.25, -28)
-    .png({ palette: true, colours: 4, dither: 0.65 })
+    .sharpen({ sigma: 1.1, m1: 1.4, m2: 1.8 })
+    .linear(1.25, -24)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const levels = dither === "floyd2" || dither === "atkinson2" ? 4 : 2;
+  const algorithm =
+    dither === "atkinson" || dither === "atkinson2" ? "atkinson" : "floyd";
+
+  const diffused = errorDiffuseGrayscale(
+    new Uint8Array(grayData),
+    info.width,
+    info.height,
+    levels,
+    algorithm,
+  );
+
+  return await sharp(diffused, {
+    raw: {
+      width: info.width,
+      height: info.height,
+      channels: 1,
+    },
+  })
+    .png({ palette: true, colours: levels, dither: 0 })
     .toBuffer();
 }
 
@@ -93,6 +207,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
   const roadGlow = Boolean(req.roadGlow);
   const titleBg = req.titleBg !== undefined ? Boolean(req.titleBg) : true;
   const showCoords = Boolean(req.showCoords);
+  const inverse = Boolean(req.inverse);
 
   const recentPayload = {
     v: 1,
@@ -219,7 +334,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
             to bottom,
             rgba(255, 255, 255, 0.85) 0%,
             rgba(255, 255, 255, 0) 14%,
-            rgba(255, 255, 255, 0) 84%,
+            rgba(255, 255, 255, 0) 75%,
             rgba(255, 255, 255, 0.85) 100%
           );
         }
@@ -261,6 +376,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         }
       `;
 
+    // Bottom 1/4th (25% height) white backing band starting from bottom edge upward
     const titleBgCss = titleBg
       ? `
         .poster-frame .poster-text-overlay {
@@ -269,15 +385,22 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           right: 0 !important;
           bottom: 0 !important;
           width: 100% !important;
+          height: 25% !important;
+          min-height: 25% !important;
+          max-height: 25% !important;
+          display: flex !important;
+          flex-direction: column !important;
+          justify-content: center !important;
           background: #ffffff !important;
           color: #111111 !important;
-          padding: 18px 20px 22px !important;
+          padding: 14px 20px 18px !important;
           border: none !important;
           border-top: 2px solid #111111 !important;
           border-radius: 0 !important;
           box-shadow: none !important;
           z-index: 6 !important;
           box-sizing: border-box !important;
+          overflow: hidden !important;
         }
         .poster-frame .poster-text-overlay * {
           background: transparent !important;
@@ -373,7 +496,11 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
     await posterFrame.waitFor({ state: "visible", timeout: 15000 });
     const rawPng = await posterFrame.screenshot({ type: "png" });
 
-    return await applyEinkPostProcessing(rawPng, req.dither ?? "grayscale");
+    return await applyEinkPostProcessing(
+      rawPng,
+      parseDither(req.dither ?? "grayscale"),
+      inverse,
+    );
   } finally {
     await browser.close();
   }
@@ -476,11 +603,40 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-function parseDither(val: unknown): RenderRequest["dither"] {
-  if (val === "floyd" || val === "none" || val === "grayscale") {
-    return val;
-  }
-  return "grayscale";
+function buildRenderPayload(
+  source: Record<string, unknown>,
+  lat: number,
+  lon: number,
+): RenderRequest {
+  const distanceRaw = source.distance;
+  const zoomRaw = source.zoom;
+  const distance =
+    distanceRaw !== undefined && distanceRaw !== null && distanceRaw !== ""
+      ? Number(distanceRaw)
+      : undefined;
+  const zoom =
+    zoomRaw !== undefined && zoomRaw !== null && zoomRaw !== ""
+      ? Number(zoomRaw)
+      : undefined;
+
+  return {
+    name: typeof source.name === "string" ? source.name : undefined,
+    country: typeof source.country === "string" ? source.country : undefined,
+    displayName:
+      typeof source.displayName === "string" ? source.displayName : undefined,
+    title: typeof source.title === "string" ? source.title : undefined,
+    subtitle: typeof source.subtitle === "string" ? source.subtitle : undefined,
+    lat,
+    lon,
+    distance: distance !== undefined && Number.isFinite(distance) ? distance : undefined,
+    zoom: zoom !== undefined && Number.isFinite(zoom) ? zoom : undefined,
+    dither: parseDither(source.dither),
+    fadeEdges: parseBoolParam(source.fadeEdges, false),
+    roadGlow: parseBoolParam(source.roadGlow, false),
+    titleBg: parseBoolParam(source.titleBg, true),
+    showCoords: parseBoolParam(source.showCoords, false),
+    inverse: parseBoolParam(source.inverse, false),
+  };
 }
 
 Bun.serve({
@@ -531,25 +687,12 @@ Bun.serve({
           return jsonResponse({ error: "Invalid 'lat' or 'lon'" }, 400);
         }
 
-        const distanceParam = url.searchParams.get("distance");
-        const zoomParam = url.searchParams.get("zoom");
-
-        const png = await renderPosterPng({
-          name: url.searchParams.get("name") || undefined,
-          country: url.searchParams.get("country") || undefined,
-          displayName: url.searchParams.get("displayName") || undefined,
-          title: url.searchParams.get("title") || undefined,
-          subtitle: url.searchParams.get("subtitle") || undefined,
-          lat,
-          lon,
-          distance: distanceParam ? Number(distanceParam) : undefined,
-          zoom: zoomParam ? Number(zoomParam) : undefined,
-          dither: parseDither(url.searchParams.get("dither")),
-          fadeEdges: parseBoolParam(url.searchParams.get("fadeEdges"), false),
-          roadGlow: parseBoolParam(url.searchParams.get("roadGlow"), false),
-          titleBg: parseBoolParam(url.searchParams.get("titleBg"), true),
-          showCoords: parseBoolParam(url.searchParams.get("showCoords"), false),
+        const queryObj: Record<string, unknown> = {};
+        url.searchParams.forEach((v, k) => {
+          queryObj[k] = v;
         });
+
+        const png = await renderPosterPng(buildRenderPayload(queryObj, lat, lon));
 
         return new Response(new Uint8Array(png), {
           status: 200,
@@ -562,29 +705,14 @@ Bun.serve({
       }
 
       if (request.method === "POST" && path === "/render") {
-        const body = (await request.json()) as Partial<RenderRequest>;
+        const body = (await request.json()) as Record<string, unknown>;
         const lat = Number(body.lat);
         const lon = Number(body.lon);
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
           return jsonResponse({ error: "Invalid 'lat' or 'lon'" }, 400);
         }
 
-        const png = await renderPosterPng({
-          name: body.name,
-          country: body.country,
-          displayName: body.displayName,
-          title: body.title,
-          subtitle: body.subtitle,
-          lat,
-          lon,
-          distance: body.distance,
-          zoom: body.zoom,
-          dither: parseDither(body.dither),
-          fadeEdges: parseBoolParam(body.fadeEdges, false),
-          roadGlow: parseBoolParam(body.roadGlow, false),
-          titleBg: parseBoolParam(body.titleBg, true),
-          showCoords: parseBoolParam(body.showCoords, false),
-        });
+        const png = await renderPosterPng(buildRenderPayload(body, lat, lon));
 
         return new Response(new Uint8Array(png), {
           status: 200,
