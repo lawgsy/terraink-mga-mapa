@@ -2,8 +2,7 @@ FROM mcr.microsoft.com/playwright:v1.50.0-noble
 
 WORKDIR /app
 
-RUN curl -fsSL https://bun.sh/install | bash
-ENV PATH="/root/.bun/bin:${PATH}"
+COPY --from=oven/bun:1 /usr/local/bin/bun /usr/local/bin/bun
 
 COPY package.json ./
 RUN bun install
