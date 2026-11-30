@@ -20,6 +20,7 @@ interface RenderRequest {
   fadeEdges?: boolean;
   roadGlow?: boolean;
   titleBg?: boolean;
+  showCoords?: boolean;
 }
 
 function parseBoolParam(val: unknown, defaultValue: boolean): boolean {
@@ -91,6 +92,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
   const fadeEdges = Boolean(req.fadeEdges);
   const roadGlow = Boolean(req.roadGlow);
   const titleBg = req.titleBg !== undefined ? Boolean(req.titleBg) : true;
+  const showCoords = Boolean(req.showCoords);
 
   const recentPayload = {
     v: 1,
@@ -217,7 +219,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
             to bottom,
             rgba(255, 255, 255, 0.85) 0%,
             rgba(255, 255, 255, 0) 14%,
-            rgba(255, 255, 255, 0) 86%,
+            rgba(255, 255, 255, 0) 84%,
             rgba(255, 255, 255, 0.85) 100%
           );
         }
@@ -238,33 +240,92 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       `
       : "";
 
+    const coordsCss = showCoords
+      ? `
+        .poster-frame [class*="coord"],
+        .poster-frame [class*="latlon"],
+        .poster-frame .poster-coords {
+          display: block !important;
+          font-size: 16px !important;
+          line-height: 1.3 !important;
+          font-weight: 600 !important;
+          color: #222222 !important;
+          margin-top: 4px !important;
+        }
+      `
+      : `
+        .poster-frame [class*="coord"],
+        .poster-frame [class*="latlon"],
+        .poster-frame .poster-coords {
+          display: none !important;
+        }
+      `;
+
     const titleBgCss = titleBg
       ? `
         .poster-frame .poster-text-overlay {
-          background: transparent !important;
+          position: absolute !important;
+          left: 0 !important;
+          right: 0 !important;
+          bottom: 0 !important;
+          width: 100% !important;
+          background: #ffffff !important;
+          color: #111111 !important;
+          padding: 18px 20px 22px !important;
           border: none !important;
+          border-top: 2px solid #111111 !important;
+          border-radius: 0 !important;
+          box-shadow: none !important;
+          z-index: 6 !important;
+          box-sizing: border-box !important;
+        }
+        .poster-frame .poster-text-overlay * {
+          background: transparent !important;
+          color: #111111 !important;
+          padding: 0 !important;
+          border-radius: 0 !important;
           box-shadow: none !important;
         }
         .poster-frame .poster-text-overlay h1,
+        .poster-frame .poster-text-overlay [class*="title"]:not([class*="subtitle"]) {
+          font-size: clamp(24px, 3.2vw, 36px) !important;
+          line-height: 1.12 !important;
+          font-weight: 700 !important;
+          margin: 0 0 6px 0 !important;
+        }
         .poster-frame .poster-text-overlay h2,
         .poster-frame .poster-text-overlay h3,
         .poster-frame .poster-text-overlay p,
-        .poster-frame .poster-text-overlay span,
-        .poster-frame .poster-text-overlay [class*="title"],
         .poster-frame .poster-text-overlay [class*="subtitle"] {
-          display: inline-block !important;
-          background: #ffffff !important;
-          color: #111111 !important;
-          padding: 4px 10px !important;
-          border-radius: 4px !important;
-          box-shadow: none !important;
+          font-size: clamp(14px, 1.8vw, 20px) !important;
+          line-height: 1.25 !important;
+          font-weight: 500 !important;
+          margin: 0 !important;
         }
+        ${!showCoords ? `
+        .poster-frame .poster-text-overlay small,
+        .poster-frame .poster-text-overlay [class*="coord"],
+        .poster-frame .poster-text-overlay [class*="latlon"] {
+          display: none !important;
+        }` : ""}
       `
       : `
         .poster-frame .poster-text-overlay {
           background: transparent !important;
           border: none !important;
           box-shadow: none !important;
+        }
+        .poster-frame .poster-text-overlay h1,
+        .poster-frame .poster-text-overlay [class*="title"]:not([class*="subtitle"]) {
+          font-size: clamp(24px, 3.2vw, 36px) !important;
+          line-height: 1.12 !important;
+        }
+        .poster-frame .poster-text-overlay h2,
+        .poster-frame .poster-text-overlay h3,
+        .poster-frame .poster-text-overlay p,
+        .poster-frame .poster-text-overlay [class*="subtitle"] {
+          font-size: clamp(14px, 1.8vw, 20px) !important;
+          line-height: 1.25 !important;
         }
       `;
 
@@ -296,6 +357,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
 
         ${fadeCss}
         ${roadGlowCss}
+        ${coordsCss}
         ${titleBgCss}
       `,
     });
@@ -486,6 +548,7 @@ Bun.serve({
           fadeEdges: parseBoolParam(url.searchParams.get("fadeEdges"), false),
           roadGlow: parseBoolParam(url.searchParams.get("roadGlow"), false),
           titleBg: parseBoolParam(url.searchParams.get("titleBg"), true),
+          showCoords: parseBoolParam(url.searchParams.get("showCoords"), false),
         });
 
         return new Response(new Uint8Array(png), {
@@ -520,6 +583,7 @@ Bun.serve({
           fadeEdges: parseBoolParam(body.fadeEdges, false),
           roadGlow: parseBoolParam(body.roadGlow, false),
           titleBg: parseBoolParam(body.titleBg, true),
+          showCoords: parseBoolParam(body.showCoords, false),
         });
 
         return new Response(new Uint8Array(png), {
