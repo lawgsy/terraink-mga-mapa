@@ -100,6 +100,21 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
     });
 
     // Uncheck Landcover and Parks if checked in the UI so only water, roads, rail, and aeroway remain
+    // await page.evaluate(() => {
+    //   const inputs = Array.from(
+    //     document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+    //   );
+    //   for (const input of inputs) {
+    //     const key = (input.name || input.id || "").toLowerCase();
+    //     if (
+    //       (key.includes("landcover") || key.includes("park")) &&
+    //       input.checked
+    //     ) {
+    //       input.click();
+    //     }
+    //   }
+    // });
+    // Uncheck Landcover, Parks, and Overlay layer (showMarkers) if present in the UI
     await page.evaluate(() => {
       const inputs = Array.from(
         document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
@@ -107,12 +122,31 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       for (const input of inputs) {
         const key = (input.name || input.id || "").toLowerCase();
         if (
-          (key.includes("landcover") || key.includes("park")) &&
+          (key.includes("landcover") ||
+            key.includes("park") ||
+            key.includes("showmarkers") ||
+            key === "markers") &&
           input.checked
         ) {
           input.click();
         }
       }
+    });
+
+    await page.addStyleTag({
+      content: `
+        .poster-frame .map-controls,
+        .poster-frame .map-control-btn,
+        .poster-frame .poster-fade,
+        .poster-frame .poster-attribution,
+        .poster-frame .poster-credits,
+        .poster-frame .poster-divider,
+        .poster-frame .poster-template-frame,
+        .poster-frame .poster-border-band,
+        .poster-frame .maplibregl-control-container {
+          display: none !important;
+        }
+      `,
     });
 
     // Wait for fonts, map tiles, and rendering to settle
