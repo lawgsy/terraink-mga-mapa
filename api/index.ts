@@ -92,6 +92,7 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         .poster-frame .map-controls,
         .poster-frame .poster-divider,
         .poster-frame .poster-template-frame,
+        .location-search-main-row
         .poster-frame .poster-border-band {
           display: none !important;
         }
