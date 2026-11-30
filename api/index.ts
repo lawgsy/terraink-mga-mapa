@@ -57,9 +57,9 @@ function parseFontSize(
   val: unknown,
   fallback: number,
   min = 8,
-  max = 120,
-): number {
-  if (val === undefined || val === null || val === "") return fallback;
+  max = 160,
+): number | undefined {
+  if (val === undefined || val === null || val === "") return undefined;
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
@@ -286,33 +286,196 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       timeout: 30000,
     });
 
+    const terrainkDebug = await page.evaluate(() => {
+      const storageDump: Record<string, string | null> = {};
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k) storageDump[k] = window.localStorage.getItem(k);
+      }
+
+      const controls = Array.from(
+        document.querySelectorAll<HTMLElement>("input, select, textarea, button"),
+      ).map((el) => {
+        const inp = el as HTMLInputElement;
+        const label =
+          el.closest("label")?.textContent?.trim() ||
+          (el.id
+            ? document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim()
+            : "") ||
+          "";
+        return {
+          tag: el.tagName.toLowerCase(),
+          type: inp.type || "",
+          name: inp.name || "",
+          id: el.id || "",
+          value: inp.value ?? "",
+          min: inp.min || "",
+          max: inp.max || "",
+          step: inp.step || "",
+          label: label.slice(0, 80),
+        };
+      });
+
+      const frame = document.querySelector(".poster-frame");
+      const frameChildren = frame
+        ? Array.from(frame.querySelectorAll("*")).map((node) => ({
+            tag: node.tagName.toLowerCase(),
+            className: (node as HTMLElement).className || "",
+            id: (node as HTMLElement).id || "",
+          }))
+        : [];
+
+      return { storageDump, controls, frameChildren: frameChildren.slice(0, 60) };
+    });
+
+    console.log("[Terraink Debug]", JSON.stringify(terrainkDebug, null, 2));
+
     await page.evaluate(
-      ({ customTitle, customSubtitle, distance, zoom }) => {
-        const setInputValue = (selector: string, val: string) => {
-          const el = document.querySelector<HTMLInputElement>(selector);
-          if (!el) return;
-          const nativeSetter = Object.getOwnPropertyDescriptor(
-            window.HTMLInputElement.prototype,
-            "value",
-          )?.set;
+      ({
+        customTitle,
+        customSubtitle,
+        distance,
+        zoom,
+        titleSizePx,
+        subtitleSizePx,
+      }) => {
+        const setNativeControlValue = (
+          el: HTMLInputElement | HTMLSelectElement,
+          val: string,
+        ) => {
+          const proto =
+            el instanceof HTMLSelectElement
+              ? window.HTMLSelectElement.prototype
+              : window.HTMLInputElement.prototype;
+          const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")
+            ?.set;
           nativeSetter?.call(el, val);
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
         };
 
+        const setInputBySelector = (selector: string, val: string) => {
+          const el = document.querySelector<HTMLInputElement>(selector);
+          if (!el) return false;
+          setNativeControlValue(el, val);
+          return true;
+        };
+
+        const findTerrainkSizeControl = (
+          kind: "title" | "subtitle",
+        ): HTMLInputElement | HTMLSelectElement | null => {
+          const controls = Array.from(
+            document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+              'input[type="number"], input[type="range"], input:not([type]), select',
+            ),
+          );
+
+          for (const el of controls) {
+            if (el instanceof HTMLInputElement && el.type === "checkbox") {
+              continue;
+            }
+            const labelText =
+              el.closest("label")?.textContent ||
+              (el.id
+                ? document.querySelector(`label[for="${el.id}"]`)?.textContent
+                : "") ||
+              "";
+            const meta = [
+              el.name || "",
+              el.id || "",
+              el.getAttribute("aria-label") || "",
+              el instanceof HTMLInputElement ? el.placeholder || "" : "",
+              labelText,
+            ]
+              .join(" ")
+              .toLowerCase();
+
+            const hasKind =
+              kind === "title"
+                ? /\btitle\b/.test(meta) && !/subtitle/.test(meta)
+                : /subtitle/.test(meta);
+            const hasSize = /size|font/.test(meta);
+
+            if (hasKind && hasSize) {
+              return el;
+            }
+          }
+          return null;
+        };
+
+        const applyTerrainkFontSize = (
+          kind: "title" | "subtitle",
+          px: number | undefined,
+        ) => {
+          if (px === undefined) return;
+          const directSelectors =
+            kind === "title"
+              ? [
+                  'input[name="titleSize"]',
+                  'input[name="posterTitleSize"]',
+                  'input[name="titleFontSize"]',
+                  'select[name="titleSize"]',
+                ]
+              : [
+                  'input[name="subtitleSize"]',
+                  'input[name="posterSubtitleSize"]',
+                  'input[name="subtitleFontSize"]',
+                  'select[name="subtitleSize"]',
+                ];
+
+          for (const sel of directSelectors) {
+            if (setInputBySelector(sel, String(px))) return;
+          }
+
+          const control = findTerrainkSizeControl(kind);
+          if (!control) return;
+
+          if (control instanceof HTMLSelectElement) {
+            const options = Array.from(control.options);
+            const exact = options.find((o) => Number(o.value) === px);
+            if (exact) {
+              setNativeControlValue(control, exact.value);
+              return;
+            }
+            const numericOpts = options
+              .map((o) => ({ opt: o, num: Number(o.value) }))
+              .filter((x) => Number.isFinite(x.num));
+            if (numericOpts.length > 0) {
+              numericOpts.sort(
+                (a, b) => Math.abs(a.num - px) - Math.abs(b.num - px),
+              );
+              setNativeControlValue(control, numericOpts[0].opt.value);
+            }
+            return;
+          }
+
+          const min = Number(control.min);
+          const max = Number(control.max);
+          let clamped = px;
+          if (Number.isFinite(min)) clamped = Math.max(min, clamped);
+          if (Number.isFinite(max) && max > min) clamped = Math.min(max, clamped);
+          setNativeControlValue(control, String(clamped));
+        };
+
         if (customTitle) {
-          setInputValue('input[name="posterTitle"]', customTitle);
+          setInputBySelector('input[name="posterTitle"]', customTitle);
         }
         if (customSubtitle) {
-          setInputValue('input[name="posterSubtitle"]', customSubtitle);
+          setInputBySelector('input[name="posterSubtitle"]', customSubtitle);
         }
+        applyTerrainkFontSize("title", titleSizePx);
+        applyTerrainkFontSize("subtitle", subtitleSizePx);
+
         if (typeof distance === "number" && Number.isFinite(distance)) {
-          setInputValue('input[name="distance"]', String(Math.round(distance)));
+          setInputBySelector(
+            'input[name="distance"]',
+            String(Math.round(distance)),
+          );
         } else if (typeof zoom === "number" && Number.isFinite(zoom)) {
           const meters = Math.round(
             (40075016.686 * Math.cos(0)) / Math.pow(2, zoom + 1),
           );
-          setInputValue('input[name="distance"]', String(meters));
+          setInputBySelector('input[name="distance"]', String(meters));
         }
 
         const inputs = Array.from(
@@ -341,6 +504,8 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
         customSubtitle: req.subtitle?.trim() || "",
         distance: req.distance,
         zoom: req.zoom,
+        titleSizePx: titleSize,
+        subtitleSizePx: subtitleSize,
       },
     );
 
@@ -396,58 +561,24 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       `
       : "";
 
-    const coordsVisibilityCss = showCoords
+    const coordsCss = showCoords
       ? `
-        .poster-frame [class*="coord"],
-        .poster-frame [class*="latlon"],
+        .poster-frame .poster-text-overlay small,
+        .poster-frame .poster-text-overlay [class*="coord"],
+        .poster-frame .poster-text-overlay [class*="latlon"],
         .poster-frame .poster-coords {
           display: block !important;
-          font-size: var(--mm-coords-size) !important;
-          line-height: 1.25 !important;
+          ${coordsSize !== undefined ? `font-size: ${coordsSize}px !important; line-height: 1.25 !important;` : ""}
         }
       `
       : `
-        .poster-frame [class*="coord"],
-        .poster-frame [class*="latlon"],
+        .poster-frame .poster-text-overlay small,
+        .poster-frame .poster-text-overlay [class*="coord"],
+        .poster-frame .poster-text-overlay [class*="latlon"],
         .poster-frame .poster-coords {
           display: none !important;
         }
       `;
-
-    const typographyCss = `
-      .poster-frame {
-        --mm-title-size: ${titleSize}px;
-        --mm-subtitle-size: ${subtitleSize}px;
-        --mm-coords-size: ${coordsSize}px;
-      }
-      .poster-frame .poster-text-overlay {
-        border: none !important;
-        box-shadow: none !important;
-      }
-      .poster-frame .poster-text-overlay h1,
-      .poster-frame .poster-text-overlay .poster-title,
-      .poster-frame .poster-text-overlay [class*="title"]:not([class*="subtitle"]) {
-        font-size: var(--mm-title-size) !important;
-        line-height: 1.12 !important;
-        font-weight: 700 !important;
-      }
-      .poster-frame .poster-text-overlay h2,
-      .poster-frame .poster-text-overlay h3,
-      .poster-frame .poster-text-overlay p,
-      .poster-frame .poster-text-overlay .poster-subtitle,
-      .poster-frame .poster-text-overlay [class*="subtitle"] {
-        font-size: var(--mm-subtitle-size) !important;
-        line-height: 1.22 !important;
-        font-weight: 500 !important;
-      }
-      .poster-frame .poster-text-overlay small,
-      .poster-frame .poster-text-overlay [class*="coord"],
-      .poster-frame .poster-text-overlay [class*="latlon"],
-      .poster-frame .poster-coords {
-        font-size: var(--mm-coords-size) !important;
-        line-height: 1.25 !important;
-      }
-    `;
 
     await page.addStyleTag({
       content: `
@@ -475,11 +606,15 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
           box-shadow: none !important;
         }
 
+        .poster-frame .poster-text-overlay {
+          border: none !important;
+          box-shadow: none !important;
+        }
+
         ${bottomBandCss}
         ${fadeCss}
         ${roadGlowCss}
-        ${typographyCss}
-        ${coordsVisibilityCss}
+        ${coordsCss}
       `,
     });
 
