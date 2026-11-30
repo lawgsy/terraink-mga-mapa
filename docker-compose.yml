@@ -7,4 +7,17 @@ services:
     container_name: terraink
     ports:
       - "${APP_PORT:-7200}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    image: terraink-x4-api:latest
+    container_name: terraink-api
+    environment:
+      - PORT=3000
+      - TERRAINK_URL=http://terraink:80
     restart: unless-stopped
