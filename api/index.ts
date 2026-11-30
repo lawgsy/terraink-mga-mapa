@@ -286,58 +286,42 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
       timeout: 30000,
     });
 
-    const terrainkDebug = await page.evaluate(() => {
-      const storageDump: Record<string, string | null> = {};
-      for (let i = 0; i < window.localStorage.length; i++) {
-        const k = window.localStorage.key(i);
-        if (k) storageDump[k] = window.localStorage.getItem(k);
+    const textControls = await page.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>("button"));
+      const textBtn = buttons.find(
+        (b) => (b.textContent || "").trim().toLowerCase() === "text",
+      );
+      if (textBtn) {
+        textBtn.click();
       }
 
-      const controls = Array.from(
-        document.querySelectorAll<HTMLElement>("input, select, textarea, button"),
-      )
-        .map((el) => {
-          const inp = el as HTMLInputElement;
-          const label =
-            el.closest("label")?.textContent?.trim() ||
-            (el.id
-              ? document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim()
-              : "") ||
-            el.getAttribute("title") ||
-            "";
-          return {
-            tag: el.tagName.toLowerCase(),
-            type: inp.type || "",
-            name: inp.name || "",
-            id: el.id || "",
-            value: inp.value ?? "",
-            min: inp.min || "",
-            max: inp.max || "",
-            step: inp.step || "",
-            text: (el.textContent || "").trim().slice(0, 40),
-            label: label.replace(/\s+/g, " ").trim().slice(0, 80),
-          };
-        })
-        // Drop completely blank buttons that add noise
-        .filter(
-          (c) =>
-            !(
-              c.tag === "button" &&
-              !c.name &&
-              !c.id &&
-              !c.label &&
-              !c.text
-            ),
-        );
-
-      return {
-        userDefaults: storageDump["terraink:user-defaults"],
-        savedThemes: storageDump["terraink:saved-themes"],
-        controls,
-      };
+      return Array.from(
+        document.querySelectorAll<HTMLElement>("input, select, textarea"),
+      ).map((el) => {
+        const inp = el as HTMLInputElement;
+        const label =
+          el.closest("label")?.textContent?.trim() ||
+          (el.id
+            ? document.querySelector(`label[for="${el.id}"]`)?.textContent?.trim()
+            : "") ||
+          el.getAttribute("aria-label") ||
+          inp.placeholder ||
+          "";
+        return {
+          tag: el.tagName.toLowerCase(),
+          type: inp.type || "",
+          name: inp.name || "",
+          id: el.id || "",
+          value: inp.value ?? "",
+          min: inp.min || "",
+          max: inp.max || "",
+          step: inp.step || "",
+          label: label.replace(/\s+/g, " ").trim().slice(0, 80),
+        };
+      });
     });
 
-    console.log("[Terraink Debug]", JSON.stringify(terrainkDebug, null, 2));
+    console.log("[Terraink Text Controls]", JSON.stringify(textControls, null, 2));
 
     await page.evaluate(
       ({
