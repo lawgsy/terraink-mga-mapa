@@ -241,15 +241,23 @@ async function renderPosterPng(req: RenderRequest): Promise<Buffer> {
     const titleBgCss = titleBg
       ? `
         .poster-frame .poster-text-overlay {
-          background: #ffffff !important;
-          color: #111111 !important;
-          padding: 10px 16px !important;
-          border-radius: 6px !important;
-          border: 1px solid rgba(0, 0, 0, 0.14) !important;
+          background: transparent !important;
+          border: none !important;
           box-shadow: none !important;
         }
-        .poster-frame .poster-text-overlay * {
+        .poster-frame .poster-text-overlay h1,
+        .poster-frame .poster-text-overlay h2,
+        .poster-frame .poster-text-overlay h3,
+        .poster-frame .poster-text-overlay p,
+        .poster-frame .poster-text-overlay span,
+        .poster-frame .poster-text-overlay [class*="title"],
+        .poster-frame .poster-text-overlay [class*="subtitle"] {
+          display: inline-block !important;
+          background: #ffffff !important;
           color: #111111 !important;
+          padding: 4px 10px !important;
+          border-radius: 4px !important;
+          box-shadow: none !important;
         }
       `
       : `
